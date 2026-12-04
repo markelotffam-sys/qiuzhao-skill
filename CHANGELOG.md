@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.6 — 2026-12-05
+
+代码审查修复版：以真实飞书表回归验证后发布。
+
+- `find_lark_cli`：PATH 命中 `.cmd` 时仍继续查找 npm 包内的真 `lark-cli.exe`，避免 `cmd /c` 截断含 `& | < > %` 的参数（补 v1.1.4 未覆盖的路径）
+- `init_check`：评分规则改按 (模块, 维度) 完整集合校验，13 行里重复一行+缺一行不再漏报；复用字段列表并校验「关联投递」为 link 类型
+- `check_schema_sync`：任一字段缺 `name` 即报错（原逻辑要全部缺失才报）
+- `overview`：支持 ISO 8601 时区、数字字符串评分、`;`/换行分隔的改进清单；DDL 窗口包含 23:59:59
+- `conversion_report`：空状态不计入已投递分母，并单独提示未填状态条数
+- `bootstrap`：`--fix-fields` 合并选项时保留 live 的 hue/lightness；dashboard-create 缺 id 时明确报错
+- `export_backup`：`_meta.json` 增加 `dashboard_id`（Unix 下 chmod 600）
+- 文档：table-schema 示例优先级改为与评分规则一致的 P0；CI 增加 Python 3.9/3.12 矩阵
+
 ## 1.1.5 — 2026-10-19
 
 发布卫生版：把 v1.1.4 之后 main 上的 4 个提交正式发出去（功能脚本无变化）。
