@@ -221,26 +221,36 @@ class TestWindowsArgPassthrough(unittest.TestCase):
     def test_lark_call_chain_keeps_args_intact(self):
         """经 qz_lib.lark() 完整调用链（含 cmd /c 包装）传中文/空格/换行 JSON 不被拆坏。
 
-        fake .cmd 把收到的参数原样写入 args.txt（ground truth），输出固定 JSON 供 lark() 解析——
-        避免 echo 嵌套引号污染测试本身。
+        fake .cmd 通过纯 ASCII 批处理转发 %* 给 Python 子进程（与真实 npm .cmd shim 调
+        node/exe 走同一条 Windows Unicode CreateProcessW 参数链），避免 cmd 内置 `echo`
+        受 Git Bash / GBK (chcp 936) / 英文 CI (chcp 437) 控制台代码页影响。
         """
+        import os
         import tempfile
-        payload = '{"公司":"示例 有限 公司","JD核心拆解":"【a】b\n【c】"}'
+        payload = json.dumps({"公司": "示例 有限 公司", "JD核心拆解": "【a】b\n【c】"}, ensure_ascii=False)
         with tempfile.TemporaryDirectory() as td:
+            dumper = Path(td) / "dump.py"
+            dumper.write_text(
+                'import json, sys\n'
+                'with open(sys.argv[1], "w", encoding="utf-8") as f:\n'
+                '    json.dump(sys.argv[2:], f, ensure_ascii=False)\n',
+                encoding="utf-8",
+            )
             shim = Path(td) / "fake-lark.cmd"
-            args_out = Path(td) / "args.txt"
+            args_out = Path(td) / "args.json"
             shim.write_text(
                 '@echo off\r\n'
-                'echo %*>"%~dp0args.txt"\r\n'
-                'echo {"ok":true}', encoding="utf-8")
-            with mock.patch.object(qz, "find_lark_cli", return_value=str(shim)):
+                '"%TEST_PY%" "%~dp0dump.py" "%~dp0args.json" %*\r\n'
+                'echo {"ok":true}\r\n',
+                encoding="ascii",
+            )
+            with mock.patch.dict(os.environ, {"TEST_PY": sys.executable}), \
+                 mock.patch.object(qz, "find_lark_cli", return_value=str(shim)):
                 d = qz.lark("base", "+record-upsert", "--json", payload)
             self.assertTrue(d.get("ok"))
-            got = args_out.read_text(encoding="utf-8", errors="replace")
-            # 参数完整到达：中文、空格、换行转义序列都在
-            self.assertIn("示例 有限 公司", got)
-            self.assertIn("【a】b", got)
-            self.assertIn("+record-upsert", got)
+            argv = json.loads(args_out.read_text(encoding="utf-8"))
+            self.assertIn("+record-upsert", argv)
+            self.assertEqual(argv[argv.index("--json") + 1], payload)
 
     def test_exe_preferred_over_cmd_shim(self):
         """PATH 上命中 .cmd 时，同目录存在 .exe 则优先返回 .exe。"""
