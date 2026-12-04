@@ -25,33 +25,47 @@ LEGACY_CONFIG_PATH = Path.home() / ".claude" / "skills" / "qiuzhao" / "config.js
 
 
 def find_lark_cli() -> str:
-    """定位 lark-cli。Windows 优先真 .exe（参数不经 cmd 引号解析）。
+    r"""定位 lark-cli。Windows 优先真 .exe（参数不经 cmd 引号解析）。
 
     npm 全局安装的 Windows 布局：PATH 里只有 shim（.cmd/.ps1），真二进制
     在 node_modules\@larksuite\cli\ 内部——which 找不到，必须显式列候选。
     """
-    appdata = Path(os.environ.get("APPDATA", ""))
-    # 1) PATH 上的真 exe（自定义安装/便携版）
+    appdata_env = os.environ.get("APPDATA", "")
+    appdata = Path(appdata_env) if appdata_env else None
+    # 1) PATH 上的真二进制（Unix 二进制或 Windows .exe）；若命中 .cmd/.bat 先暂存，
+    #    必须继续查找 npm 包内的真 .exe，避免经 cmd /c 触发 & | < > 元字符截断。
+    cmd_fallback = None
     for name in ("lark-cli.exe", "lark-cli", "lark-cli.cmd"):
         exe = shutil.which(name)
-        if exe:
-            # which("lark-cli") 在 Windows 会经 PATHEXT 命中 .cmd——若能同时拿到 .exe 就优先
-            if exe.lower().endswith(".cmd"):
-                sibling = Path(exe).with_suffix(".exe")
-                if sibling.exists():
-                    return str(sibling)
-            return exe
-    # 2) npm 包内部的真 exe（Windows npm 全局；不在 PATH，需逐个候选）
-    candidates = [
-        appdata / "npm" / "node_modules" / "@larksuite" / "cli" / "bin" / "lark-cli.exe",
-        appdata / "npm" / "node_modules" / "@larksuite" / "cli" / "lark-cli.exe",
-        appdata / "npm" / "node_modules" / ".bin" / "lark-cli.exe",
-        Path.home() / ".npm-global" / "bin" / "lark-cli",               # Unix 手装 npm 前缀
-        appdata / "npm" / "lark-cli.cmd",                               # 兜底：npm shim（需 cmd /c）
-    ]
-    for cand in candidates:
+        if not exe:
+            continue
+        if exe.lower().endswith((".cmd", ".bat")):
+            sibling = Path(exe).with_suffix(".exe")
+            if sibling.exists():
+                return str(sibling)
+            if cmd_fallback is None:
+                cmd_fallback = exe
+            continue
+        return exe
+    # 2) npm 包内部的真 exe（Windows npm 全局；不在 PATH，优先于 .cmd shim）
+    exe_candidates = []
+    if appdata is not None:
+        exe_candidates.extend([
+            appdata / "npm" / "node_modules" / "@larksuite" / "cli" / "bin" / "lark-cli.exe",
+            appdata / "npm" / "node_modules" / "@larksuite" / "cli" / "lark-cli.exe",
+            appdata / "npm" / "node_modules" / ".bin" / "lark-cli.exe",
+        ])
+    exe_candidates.append(Path.home() / ".npm-global" / "bin" / "lark-cli")  # Unix 手装 npm 前缀
+    for cand in exe_candidates:
         if cand and cand.exists():
             return str(cand)
+    # 3) 兜底：PATH 上的 .cmd 或 %APPDATA%\npm\lark-cli.cmd（需 cmd /c）
+    if cmd_fallback:
+        return cmd_fallback
+    if appdata is not None:
+        npm_cmd = appdata / "npm" / "lark-cli.cmd"
+        if npm_cmd.exists():
+            return str(npm_cmd)
     sys.exit("lark-cli 未找到；请先安装：npm install -g @larksuite/cli@1.0.96")
 
 
@@ -76,12 +90,19 @@ def lark(*args: str, check: bool = True) -> dict:
     return data
 
 
+def _read_config_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        sys.exit(f"配置文件 JSON 损坏：{path}（{e}）\n可用 bootstrap.py --base-url \"<已有表格链接>\" 重新接入")
+
+
 def try_load_config() -> dict:
     """读 config，不存在返回 None（不退出）。"""
     if CONFIG_PATH.exists():
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        return _read_config_json(CONFIG_PATH)
     if LEGACY_CONFIG_PATH.exists():
-        cfg = json.loads(LEGACY_CONFIG_PATH.read_text(encoding="utf-8"))
+        cfg = _read_config_json(LEGACY_CONFIG_PATH)
         save_config(cfg)
         LEGACY_CONFIG_PATH.unlink()
         return cfg
@@ -95,12 +116,8 @@ def base_reachable(base_token: str) -> bool:
 
 def load_config() -> dict:
     """读 config；新路径缺失时尝试旧路径一次性迁移。"""
-    if CONFIG_PATH.exists():
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    if LEGACY_CONFIG_PATH.exists():
-        cfg = json.loads(LEGACY_CONFIG_PATH.read_text(encoding="utf-8"))
-        save_config(cfg)
-        LEGACY_CONFIG_PATH.unlink()
+    cfg = try_load_config()
+    if cfg is not None:
         return cfg
     sys.exit(f"配置不存在：{CONFIG_PATH}\n请先运行 bootstrap.py 初始化（或提供已有表格链接）")
 

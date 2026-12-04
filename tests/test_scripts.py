@@ -158,6 +158,21 @@ class TestFindLarkCli(unittest.TestCase):
              mock.patch.object(Path, "exists", lambda self: str(self) == str(target)):
             self.assertEqual(qz.find_lark_cli(), str(target))
 
+    def test_npm_real_exe_preferred_over_path_cmd(self):
+        """Windows npm 全局安装：PATH 命中 lark-cli.cmd 时仍应优先返回 node_modules 下的真 .exe。"""
+        import os
+        fake_appdata = "/fake/appdata"
+        path_cmd = Path(fake_appdata) / "npm" / "lark-cli.cmd"
+        real_exe = Path(fake_appdata) / "npm" / "node_modules" / "@larksuite" / "cli" / "bin" / "lark-cli.exe"
+
+        def fake_which(name):
+            return str(path_cmd) if name in ("lark-cli", "lark-cli.cmd") else None
+
+        with mock.patch.object(qz.shutil, "which", side_effect=fake_which), \
+             mock.patch.dict(os.environ, {"APPDATA": fake_appdata}), \
+             mock.patch.object(Path, "exists", lambda self: str(self) in (str(path_cmd), str(real_exe))):
+            self.assertEqual(qz.find_lark_cli(), str(real_exe))
+
 
 class TestParseOrderSlash(unittest.TestCase):
     def test_slash_is_not_separator(self):
@@ -171,9 +186,9 @@ class TestFixFieldsMergesOptions(unittest.TestCase):
         """--fix-fields 补选项时保留用户自定义选项（PUT 完整覆盖不能丢数据）。"""
         spec = {"name": "状态", "type": "select", "multiple": False,
                 "options": [{"name": "待投递"}, {"name": "已投递"}]}
-        # live 缺 schema 的「已投递」，但有用户自定义「自定义X」——补齐时两者都要在
+        # live 缺 schema 的「已投递」，但有用户自定义「自定义X」及已有选项的 id/hue——补齐时全部保留
         live_field = {"id": "fld1", "name": "状态", "type": "select", "multiple": False,
-                      "options": [{"name": "待投递"}, {"name": "自定义X"}]}
+                      "options": [{"id": "opt1", "name": "待投递", "hue": "Red"}, {"id": "opt9", "name": "自定义X"}]}
         d = {"ok": True, "data": {"items": [live_field]}}
         captured = {}
 
@@ -189,9 +204,12 @@ class TestFixFieldsMergesOptions(unittest.TestCase):
         with mock.patch.object(qz, "table_fields", side_effect=lambda name: [spec] if name == "投递记录" else []), \
              mock.patch.object(qz, "lark", side_effect=fake_lark):
             bootstrap.ensure_fields("tok", all_tables, fix=True)
-        names = {o["name"] for o in captured["json"]["options"]}
-        self.assertIn("自定义X", names)   # 用户自定义保留
-        self.assertEqual(names, {"待投递", "已投递", "自定义X"})
+        opts_by_name = {o["name"]: o for o in captured["json"]["options"]}
+        self.assertIn("自定义X", opts_by_name)   # 用户自定义保留
+        self.assertEqual(set(opts_by_name), {"待投递", "已投递", "自定义X"})
+        self.assertEqual(opts_by_name["待投递"].get("id"), "opt1")
+        self.assertEqual(opts_by_name["待投递"].get("hue"), "Red")
+        self.assertEqual(opts_by_name["自定义X"].get("id"), "opt9")
 
 
 class TestWindowsArgPassthrough(unittest.TestCase):
@@ -230,6 +248,22 @@ class TestWindowsArgPassthrough(unittest.TestCase):
             exe_p.write_bytes(b"")
             with mock.patch.object(qz.shutil, "which", return_value=str(cmd_p)):
                 self.assertEqual(qz.find_lark_cli(), str(exe_p))
+
+    def test_exe_invocation_skips_cmd_wrapper_and_preserves_metachars(self):
+        """直调真 .exe 时不经 cmd /c，含 & | < > % 及换行的 JSON 完整透传。"""
+        payload = '{"维度":"研发&测试|运营<100%>","备注":"第一行\\n第二行"}'
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return mock.Mock(stdout='{"ok": true}', stderr="")
+
+        with mock.patch.object(qz, "find_lark_cli", return_value=r"C:\npm\node_modules\@larksuite\cli\bin\lark-cli.exe"), \
+             mock.patch.object(qz.subprocess, "run", side_effect=fake_run):
+            d = qz.lark("base", "+record-upsert", "--json", payload)
+        self.assertTrue(d.get("ok"))
+        self.assertNotEqual(captured["cmd"][0].lower(), "cmd")
+        self.assertIn(payload, captured["cmd"])
 
 
 class TestForceNew(unittest.TestCase):

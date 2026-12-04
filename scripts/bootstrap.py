@@ -12,7 +12,6 @@
 - 表存在只补缺表；字段/选项缺 → 按需补（--fix-fields）；评分行按 (模块,维度) 只补缺失
 """
 import argparse
-import datetime
 import json
 import re
 import sys
@@ -116,10 +115,14 @@ def ensure_fields(base_token: str, tables: dict, fix: bool) -> None:
                 missing = want - live_opts
                 if missing:
                     if fix:
-                        # PUT 是完整覆盖——必须 merge：schema 选项 + 用户自定义的 live 选项，否则自定义选项会被删
-                        merged = {o["name"]: dict(o) for o in spec.get("options") or []}
+                        # PUT 是完整覆盖——先以 live 选项为底（保留已有选项的 id/hue/color 及用户自定义项），
+                        # 再补入 schema 缺失项，避免重建已有选项或丢失颜色/绑定
+                        merged = {}
                         for o in raw:
-                            if isinstance(o, dict) and o.get("name") and o["name"] not in merged:
+                            if isinstance(o, dict) and o.get("name"):
+                                merged[o["name"]] = dict(o)
+                        for o in spec.get("options") or []:
+                            if o["name"] not in merged:
                                 merged[o["name"]] = dict(o)
                         # 以 live 为基础保留 description 等非 schema 属性，再合并 schema 必需键与选项
                         full = {k: v for k, v in live[fname].items()
@@ -170,6 +173,8 @@ def ensure_dashboard(base_token: str) -> str:
     else:
         d = qz.lark("base", "+dashboard-create", "--base-token", base_token, "--name", "投递进度看板")
         dash_id = ((d.get("data") or {}).get("dashboard") or {}).get("dashboard_id")
+        if not dash_id:
+            sys.exit(f"dashboard-create 未返回 dashboard_id：{json.dumps(d.get('data'), ensure_ascii=False)[:300]}")
         print(f"✓ 看板已创建：{dash_id}")
     d = qz.lark("base", "+dashboard-block-list", "--base-token", base_token, "--dashboard-id", dash_id)
     have = {b.get("name") for b in (d.get("data") or {}).get("items") or []}

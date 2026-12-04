@@ -24,7 +24,7 @@ def main() -> int:
             fields = qz.table_fields(name)
             if not fields:
                 errors.append(f"表「{name}」schema 为空")
-            elif not any(f.get("name") for f in fields):
+            elif not all(f.get("name") for f in fields):
                 errors.append(f"表「{name}」字段缺 name")
         except SystemExit as e:
             errors.append(str(e))
