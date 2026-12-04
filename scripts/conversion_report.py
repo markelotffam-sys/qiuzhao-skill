@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qz_lib as qz
 
 INTERVIEW_PLUS = {"一面", "二面", "三面", "HR面", "Offer"}
-DENOM_EXCLUDE = {"待投递", "放弃"}
+DENOM_EXCLUDE = {"待投递", "放弃", ""}
 PRIO = ["P0", "P1", "P2"]
 
 
@@ -56,8 +56,11 @@ def main() -> int:
             print(f"{p:<4} {0:>4} {'-':>6} {'-':>7} {'-':>5} {'-':>7}")
 
     others = [r for r in apps if val(r, "优先级") not in PRIO]
+    no_status = [r for r in apps if val(r, "优先级") in PRIO and not (val(r, "状态") or "")]
     if others:
         print(f"\n（另有 {len(others)} 条未填优先级，未纳入统计）")
+    if no_status:
+        print(f"（另有 {len(no_status)} 条未填状态，未纳入已投递分母）")
     print("\n说明：本视图只呈现事实，**不自动调权重**。样本充足时可参考进面率差异，")
     print("人工决定是否调整「评分规则」表的方向/平台/城市档位或权重。")
     return 0

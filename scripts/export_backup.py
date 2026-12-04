@@ -29,9 +29,15 @@ def main() -> int:
         pass
 
     meta = {"base_token": cfg["base_token"], "tables": cfg["tables"],
+            "dashboard_id": cfg.get("dashboard_id"),
             "preferences": cfg.get("preferences"), "exported_at": datetime.datetime.now().isoformat()}
     # base_token 属个人指针：备份文件是本地私有数据，正常保留以便恢复
-    (out / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    meta_fp = out / "_meta.json"
+    meta_fp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        meta_fp.chmod(0o600)
+    except OSError:
+        pass
 
     total = 0
     for name in TABLES:

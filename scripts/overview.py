@@ -11,6 +11,7 @@
 - 最近面试：取「面试日期」最新一条，输出评分 + 改进清单前 3 项
 """
 import datetime
+import re
 import sys
 from pathlib import Path
 
@@ -22,17 +23,40 @@ ORDER = ["待投递", "已投递", "筛选中", "笔试", "一面", "二面", "�
 
 
 def parse_dt(v):
-    if not v:
+    if v is None or v == "" or isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
-        return datetime.datetime.fromtimestamp(v / 1000)
-    s = str(v).replace("T", " ")[:19]
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        ts = v / 1000 if abs(v) > 1e11 else v
+        return datetime.datetime.fromtimestamp(ts)
+    raw = str(v).strip()
+    if not raw:
+        return None
+    # 优先解析带时区信息的 ISO 8601（如 2026-03-24T02:00:00Z / +08:00），转换为本地时间避免偏移
+    iso = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    try:
+        dt = datetime.datetime.fromisoformat(iso)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        return dt
+    except ValueError:
+        pass
+    s = raw.replace("T", " ")[:19]
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+        "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M", "%Y/%m/%d",
+    ):
         try:
             return datetime.datetime.strptime(s, fmt)
         except ValueError:
             pass
     return None
+
+
+def _score_num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def main() -> int:
@@ -59,12 +83,12 @@ def main() -> int:
 
     # 2. P0 待办（非终态，按评分降序）
     p0 = [r for r in apps if f(r, "优先级") == "P0" and (f(r, "状态") or "") not in TERMINAL]
-    p0.sort(key=lambda r: -(f(r, "评分") or 0))
+    p0.sort(key=lambda r: -_score_num(f(r, "评分")))
     print("\n【P0 待办】")
     print("\n".join(f"- {f(r,'公司')} / {f(r,'岗位')} · {f(r,'状态')} · 评分 {f(r,'评分')}" for r in p0) or "（无）")
 
     # 3. DDL 两段（互斥）
-    win_end = (now + datetime.timedelta(days=6)).replace(hour=23, minute=59, second=0)
+    win_end = (now + datetime.timedelta(days=6)).replace(hour=23, minute=59, second=59, microsecond=999999)
     upcoming, expired, no_date = [], [], 0
     for r in apps:
         ddl, item = parse_dt(f(r, "DDL日期")), f(r, "DDL事项")
@@ -109,11 +133,10 @@ def main() -> int:
         if ivs:
             ivs.sort(key=lambda r: parse_dt(f(r, "面试日期")) or datetime.datetime.min, reverse=True)
             top = ivs[0]
-            improves = str(f(top, "改进清单") or "").split("；")[:3]
+            improves = [x.strip() for x in re.split(r"[；;\n]+", str(f(top, "改进清单") or "")) if x.strip()][:3]
             print(f"\n【最近面试】{f(top,'公司')} / {f(top,'岗位')} · 评分 {f(top,'面试评分')}")
             for imp in improves:
-                if imp.strip():
-                    print(f"  改进：{imp.strip()}")
+                print(f"  改进：{imp}")
     except SystemExit:
         pass
 

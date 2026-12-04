@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import qz_lib as qz
 import bootstrap
 import conversion_report
+import export_backup
+import init_check
 import overview
 
 
@@ -131,10 +133,12 @@ class TestConversion(unittest.TestCase):
             {"record_id": "r1", "fields": {"优先级": ["P1"], "状态": ["待投递"]}},
             {"record_id": "r2", "fields": {"优先级": ["P1"], "状态": ["放弃"]}},
             {"record_id": "r3", "fields": {"优先级": ["P1"], "状态": ["已投递"]}},
+            {"record_id": "r4", "fields": {"优先级": ["P1"], "状态": []}},
         ]
         out = self._run(apps, [])
         line = next(l for l in out.splitlines() if l.startswith("P1"))
-        self.assertEqual(line.split()[1], "1")  # 分母只有 1
+        self.assertEqual(line.split()[1], "1")  # 分母只有 1（空状态也不计入已投递）
+        self.assertIn("未填状态", out)
 
 
 class TestParseOrderSeparators(unittest.TestCase):
@@ -307,8 +311,13 @@ class TestOverviewHelpers(unittest.TestCase):
     def test_parse_dt_formats(self):
         self.assertIsNotNone(overview.parse_dt("2026-03-24 10:00"))
         self.assertIsNotNone(overview.parse_dt("2026-03-24"))
+        self.assertIsNotNone(overview.parse_dt("2026/03/24"))
         self.assertIsNotNone(overview.parse_dt("2026-03-24T10:00:00.000+08:00"))
+        self.assertIsNotNone(overview.parse_dt("2026-03-24T02:00:00Z"))
         self.assertIsNone(overview.parse_dt(None))
+        self.assertIsNone(overview.parse_dt(True))
+        self.assertEqual(overview._score_num("7.6"), 7.6)
+        self.assertEqual(overview._score_num("invalid"), 0.0)
 
     def test_same_instant_sort_does_not_crash(self):
         """同一时刻两条 DDL 排序不因比较 dict 崩溃。"""
@@ -316,6 +325,61 @@ class TestOverviewHelpers(unittest.TestCase):
         t = datetime.datetime(2026, 1, 1, 10, 0)
         items = [(t, {"b": 1}), (t, {"a": 1})]
         sorted(items, key=lambda x: x[0])  # 不抛 TypeError 即通过
+
+
+class TestInitCheckAndBackup(unittest.TestCase):
+    def test_init_check_detects_missing_scoring_dimension_and_bad_link(self):
+        """init_check 应按 (模块, 维度) 校验 13 行并使用实时 tables，同时检查关联投递为 link 类型。"""
+        tables_resp = {"ok": True, "data": {"tables": [
+            {"name": n, "id": f"tbl_{i}"} for i, n in enumerate(init_check.WANT_TABLES)
+        ]}}
+        def fake_lark(*args, **kwargs):
+            if "+table-list" in args:
+                return tables_resp
+            if "+field-list" in args:
+                tid = args[args.index("--table-id") + 1]
+                idx = int(tid.split("_")[1])
+                tname = init_check.WANT_TABLES[idx]
+                fields = [dict(f) for f in qz.table_fields(tname)]
+                if tname == "面试记录":
+                    for f in fields:
+                        if f["name"] == "关联投递":
+                            f["type"] = "text"  # 故意改错类型
+                return {"ok": True, "data": {"items": fields}}
+            if "+dashboard-block-list" in args:
+                return {"ok": True, "data": {"items": [
+                    {"name": n} for n, _, _ in qz.dashboard_templates()
+                ]}}
+            return {"ok": True, "data": {}}
+
+        # 故意构造 13 行但重复 1 行、缺 1 个维度（总行数=13，旧逻辑会漏报）
+        rows = [{"record_id": f"r{i}", "fields": r} for i, r in enumerate(qz.scoring_rows(["支付"], ["北京"])[:12])]
+        rows.append({"record_id": "r_dup", "fields": rows[0]["fields"]})
+        buf = io.StringIO()
+        with mock.patch.object(qz, "load_config", return_value={"base_token": "tok", "tables": {}, "dashboard_id": "d1"}), \
+             mock.patch.object(qz, "lark", side_effect=fake_lark), \
+             mock.patch.object(qz, "records", return_value=rows), \
+             redirect_stdout(buf):
+            rc = init_check.main()
+        out = buf.getvalue()
+        self.assertEqual(rc, 1)
+        self.assertIn("评分规则缺行", out)
+        self.assertIn("关联投递", out)
+
+    def test_export_backup_includes_dashboard_id_in_meta(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            cfg = {"base_token": "tok", "tables": {n: n for n in export_backup.TABLES},
+                   "dashboard_id": "dash_1", "preferences": {"direction_order": ["支付"], "city_order": ["北京"]}}
+            buf = io.StringIO()
+            with mock.patch.object(sys, "argv", ["export_backup.py", "--out", td]), \
+                 mock.patch.object(qz, "load_config", return_value=cfg), \
+                 mock.patch.object(qz, "records", return_value=[]), \
+                 redirect_stdout(buf):
+                rc = export_backup.main()
+            self.assertEqual(rc, 0)
+            meta = json.loads((Path(td) / "_meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta.get("dashboard_id"), "dash_1")
 
 
 if __name__ == "__main__":

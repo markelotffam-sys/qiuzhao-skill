@@ -39,6 +39,12 @@ def resolve_base(args) -> tuple:
         token = data.get("base_token") or data.get("baseToken")
         if not token:
             sys.exit(f"url-resolve 未返回 base_token：{json.dumps(data, ensure_ascii=False)[:300]}")
+        old_cfg = qz.try_load_config()
+        if old_cfg and old_cfg.get("base_token") and old_cfg["base_token"] != token:
+            bak = qz.CONFIG_PATH.with_suffix(".json.bak")
+            bak.parent.mkdir(parents=True, exist_ok=True)
+            bak.write_text(json.dumps(old_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"⚠ 切换到新 base，原配置已备份 {bak}")
         return token, {}
     # 2. 已有 config → 优先续跑（幂等关键）
     cfg = qz.try_load_config()

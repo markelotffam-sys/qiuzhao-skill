@@ -29,6 +29,7 @@ def main() -> int:
         warns.append(f"多余表（仅提示）：{sorted(extra)}")
 
     # 2. 字段（逐字段逐选项）
+    fields_by_table = {}
     for name in WANT_TABLES:
         if name not in tables:
             continue
@@ -36,6 +37,7 @@ def main() -> int:
         live = {}
         for f in (d.get("data") or {}).get("items") or (d.get("data") or {}).get("fields") or []:
             live[f.get("field_name") or f.get("name")] = f
+        fields_by_table[name] = live
         for spec in qz.table_fields(name):
             fname = spec["name"]
             if fname not in live:
@@ -53,16 +55,27 @@ def main() -> int:
                 if missing:
                     warns.append(f"[{name}] {fname} 缺选项 {sorted(missing)}（可修复项，用 +field-update 补）")
 
-    # 3. 评分规则 13 行 + 档位非占位
+    # 3. 评分规则 13 行（按 (模块, 维度) 核对完整集合）+ 档位非占位
     if "评分规则" in tables:
-        rows = qz.records("评分规则", cfg)
-        if len(rows) < 13:
-            errors.append(f"评分规则 {len(rows)} 行 < 13")
+        live_cfg = {"base_token": base, "tables": tables}
+        rows = qz.records("评分规则", live_cfg)
+        want_keys = {(r["模块"], r["维度"]) for r in qz.scoring_rows(["_"], ["_"])}
+        have_keys = set()
         for r in rows:
             f = r["fields"]
+            mod = f.get("模块")
+            dim = f.get("维度")
+            if isinstance(mod, list):
+                mod = mod[0] if mod else None
+            if isinstance(dim, list):
+                dim = dim[0] if dim else None
+            have_keys.add((mod, dim))
             rule = str(f.get("档位规则") or "")
-            if f.get("维度") in ("方向一致性", "城市") and ("由初始化" in rule or "生成档位" in rule):
-                errors.append(f"档位仍为占位文案：{f.get('模块')}/{f.get('维度')}")
+            if dim in ("方向一致性", "城市") and ("由初始化" in rule or "生成档位" in rule):
+                errors.append(f"档位仍为占位文案：{mod}/{dim}")
+        missing_rows = sorted(want_keys - have_keys)
+        if missing_rows:
+            errors.append(f"评分规则缺行（{len(missing_rows)} 项）：{', '.join(f'{m}/{d}' for m, d in missing_rows)}")
 
     # 4. 看板 7 组件
     if cfg.get("dashboard_id"):
@@ -75,12 +88,15 @@ def main() -> int:
     else:
         errors.append("config 缺 dashboard_id")
 
-    # 5. link 字段
-    if "面试记录" in tables:
-        d = qz.lark("base", "+field-list", "--base-token", base, "--table-id", tables["面试记录"])
-        fields = (d.get("data") or {}).get("items") or (d.get("data") or {}).get("fields") or []
-        if not any((f.get("field_name") or f.get("name")) == "关联投递" for f in fields):
+    # 5. link 字段（复用步骤 2 已拉取的字段列表，同时校验类型）
+    if "面试记录" in fields_by_table:
+        link_f = fields_by_table["面试记录"].get("关联投递")
+        if not link_f:
             errors.append("面试记录缺「关联投递」link 字段")
+        else:
+            ltype = str(link_f.get("type") or link_f.get("ui_type") or "").lower()
+            if ltype and "link" not in ltype:
+                errors.append(f"面试记录「关联投递」类型异常：{ltype}（应为 link）")
 
     for w in warns:
         print(f"⚠ {w}")

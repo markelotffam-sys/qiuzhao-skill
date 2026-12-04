@@ -1,6 +1,6 @@
 # 六张表的字段 Schema
 
-> Source of truth：`lark-cli skills read lark-base/references/lark-base-field-schema.md`（CLI 内置）。本文件提供各表字段 JSON（建表前不要自创字段属性）；**含 `--fields` 的完整可执行命令在 [SKILL.md](../SKILL.md) Step 1**。
+> Source of truth：`lark-cli skills read lark-base/references/lark-base-field-schema.md`（CLI 内置）。本文件提供各表字段 JSON（建表前不要自创字段属性），由 `scripts/bootstrap.py` 运行时自动读取建表（用法见 [SKILL.md](../SKILL.md)）。
 > 实测版本：lark-cli 1.0.96。
 
 ## 类型速查（本 skill 用到的 5 种）
@@ -21,7 +21,7 @@
 
 ## 表 1「投递记录」（base 的第一张表）
 
-> **完整可执行命令（含 `--fields`）见 [SKILL.md](../SKILL.md) Step 1**——本文件只维护字段 schema，避免两处命令漂移。下述 JSON 数组即 Step 1 命令 `--fields` 的值。
+> 本文件为字段 schema 单一来源，`scripts/bootstrap.py` 与 `scripts/init_check.py` 均直接解析此处的 JSON 数组。
 
 ```json
 [

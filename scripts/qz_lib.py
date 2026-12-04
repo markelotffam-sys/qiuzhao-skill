@@ -131,7 +131,6 @@ def save_config(cfg: dict) -> None:
 
 def _ref_table_schema() -> dict:
     text = (ROOT / "references" / "table-schema.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"```json\n(.*?)```", text, re.S)
     tables = {}
     for m in re.finditer(r"## 表 (\d)「([^」]+)」.*?```json\n(.*?)```", text, re.S):
         tables[m.group(2)] = json.loads(m.group(3))
@@ -202,5 +201,5 @@ def records(table: str, cfg: dict) -> list:
             out.append({"record_id": rid, "fields": fmap})
         if not data.get("has_more") or not ids:
             break
-        offset += 200
+        offset += len(ids)
     return out
