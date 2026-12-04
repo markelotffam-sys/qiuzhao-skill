@@ -366,6 +366,40 @@ class TestInitCheckAndBackup(unittest.TestCase):
         self.assertIn("评分规则缺行", out)
         self.assertIn("关联投递", out)
 
+    def test_init_check_accepts_numeric_type_with_link_ui_type(self):
+        """原生飞书数字 type=18 + ui_type='SingleLink' 不应误报类型异常。"""
+        tables_resp = {"ok": True, "data": {"tables": [
+            {"name": n, "id": f"tbl_{i}"} for i, n in enumerate(init_check.WANT_TABLES)
+        ]}}
+        def fake_lark(*args, **kwargs):
+            if "+table-list" in args:
+                return tables_resp
+            if "+field-list" in args:
+                idx = int(args[args.index("--table-id") + 1].split("_")[1])
+                tname = init_check.WANT_TABLES[idx]
+                fields = [dict(f) for f in qz.table_fields(tname)]
+                if tname == "面试记录":
+                    for f in fields:
+                        if f["name"] == "关联投递":
+                            f["type"] = 18
+                            f["ui_type"] = "SingleLink"
+                return {"ok": True, "data": {"items": fields}}
+            if "+dashboard-block-list" in args:
+                return {"ok": True, "data": {"items": [
+                    {"name": n} for n, _, _ in qz.dashboard_templates()
+                ]}}
+            return {"ok": True, "data": {}}
+
+        rows = [{"record_id": f"r{i}", "fields": r} for i, r in enumerate(qz.scoring_rows(["支付"], ["北京"]))]
+        buf = io.StringIO()
+        with mock.patch.object(qz, "load_config", return_value={"base_token": "tok", "tables": {}, "dashboard_id": "d1"}), \
+             mock.patch.object(qz, "lark", side_effect=fake_lark), \
+             mock.patch.object(qz, "records", return_value=rows), \
+             redirect_stdout(buf):
+            rc = init_check.main()
+        self.assertEqual(rc, 0)
+        self.assertNotIn("类型异常", buf.getvalue())
+
     def test_export_backup_includes_dashboard_id_in_meta(self):
         import tempfile
         with tempfile.TemporaryDirectory() as td:

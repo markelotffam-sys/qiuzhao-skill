@@ -88,15 +88,13 @@ def main() -> int:
     else:
         errors.append("config 缺 dashboard_id")
 
-    # 5. link 字段（复用步骤 2 已拉取的字段列表，同时校验类型）
+    # 5. link 字段类型校验（复用步骤 2 已拉取的字段列表；缺字段已在步骤 2 报告，避免重复计数）
     if "面试记录" in fields_by_table:
         link_f = fields_by_table["面试记录"].get("关联投递")
-        if not link_f:
-            errors.append("面试记录缺「关联投递」link 字段")
-        else:
-            ltype = str(link_f.get("type") or link_f.get("ui_type") or "").lower()
-            if ltype and "link" not in ltype:
-                errors.append(f"面试记录「关联投递」类型异常：{ltype}（应为 link）")
+        if link_f:
+            ltype_all = f"{link_f.get('type') or ''} {link_f.get('ui_type') or ''}".strip().lower()
+            if ltype_all and "link" not in ltype_all:
+                errors.append(f"面试记录「关联投递」类型异常：{ltype_all}（应为 link）")
 
     for w in warns:
         print(f"⚠ {w}")
